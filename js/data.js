@@ -112,27 +112,27 @@
      jobs : couleurs des cartes métier à défausser pour réaliser le projet */
   const PROJECTS = {
     agrivoltaique: {
-      name: 'Centrale agrivoltaïque', prod: true, type: 'transition', cost: 4, gain: 0, ges: -4,
+      name: 'Centrale agrivoltaïque', prod: true, type: 'transition', cost: 4, gain: 0, ges: -2,
       jobs: ['BLUE', 'GREEN', 'RED'], copies: 6, img: 'assets/cartes/projet-agrivoltaique.webp',
       fact: "Les centrales agrivoltaïques ne sont pas uniquement utiles pour les grandes surfaces, mais aussi pour les jardins !",
     },
     bus_hydrogene: {
-      name: 'Bus 100 % hydrogène', type: 'transition', cost: 3, gain: 0, ges: -4,
+      name: 'Bus 100 % hydrogène', type: 'transition', cost: 3, gain: 0, ges: -1,
       jobs: ['BLUE', 'RED'], copies: 6, img: 'assets/cartes/projet-bus-hydr.webp',
       fact: "Ils consomment 65 kWh par kg d'hydrogène produit et offrent une autonomie de 600 km, soit 6 trajets Dijon–Besançon !",
     },
     centrale_nucleaire: {
-      name: 'Centrale nucléaire', prod: true, type: 'transition', cost: 0, gain: 0, ges: -5,
+      name: 'Centrale nucléaire', prod: true, type: 'transition', cost: 0, gain: 0, ges: -4,
       jobs: ['BLUE', 'GREEN', 'RED'], copies: 6, img: 'assets/cartes/projet-centrale.webp',
       fact: "Une centrale peut fournir 1 600 MW d'électricité, soit 20 % de la consommation de la BFC en 2022.",
     },
     chauffage_urbain: {
-      name: 'Chauffage urbain', type: 'transition', cost: 3, gain: 0, ges: -4,
+      name: 'Chauffage urbain', type: 'transition', cost: 3, gain: 0, ges: -1,
       jobs: ['GREEN', 'RED'], copies: 6, img: 'assets/cartes/projet-chauff_urb.webp',
       fact: "À l'utilisation, les réseaux de chaleur urbains sont les plus économiques : ils peuvent permettre des économies de l'ordre de 100 000 euros.",
     },
     parc_eolien: {
-      name: 'Parc éolien', prod: true, type: 'transition', cost: 3, gain: 0, ges: -4,
+      name: 'Parc éolien', prod: true, type: 'transition', cost: 3, gain: 0, ges: -2,
       jobs: ['BROWN', 'RED'], copies: 6, img: 'assets/cartes/projet-eolienne.webp',
       fact: "Contrairement aux idées reçues, les éoliennes ne sont pas si bruyantes : seulement 35 dB à 500 m, contre 80 dB pour une voiture à la même distance !",
     },
@@ -142,22 +142,22 @@
       fact: "Pas besoin de faire des rénovations trop coûteuses : de simples rideaux thermiques vous font faire de belles économies.",
     },
     centre_commercial: {
-      name: 'Centre commercial', type: 'attractivite', cost: 3, gain: 8, ges: +3,
+      name: 'Centre commercial', type: 'attractivite', cost: 3, gain: 7, ges: +3,
       jobs: [], copies: 4, img: 'assets/cartes/projet-centre-comm.webp',
       fact: "La clim et l'éclairage sont leur principale source de consommation. Ils sont responsables d'environ 16 % de la consommation électrique.",
     },
     grand_hotel: {
-      name: 'Grand Hôtel *****', type: 'attractivite', cost: 0, gain: 8, ges: +2,
+      name: 'Grand Hôtel *****', type: 'attractivite', cost: 0, gain: 7, ges: +2,
       jobs: ['BLUE'], copies: 4, img: 'assets/cartes/projet-grand_hotel.webp',
       fact: "Grand Hôtel La Cloche de Dijon (MGallery) : 216 euros et 17 kg de CO₂ équivalent la nuit, soit 2× plus qu'un hôtel 3*.",
     },
     fast_fashion: {
-      name: 'Magasin de fast-fashion', type: 'attractivite', cost: 0, gain: 9, ges: +4,
+      name: 'Magasin de fast-fashion', type: 'attractivite', cost: 0, gain: 8, ges: +4,
       jobs: ['BROWN'], copies: 4, img: 'assets/cartes/projet-shein.webp',
       fact: "L'industrie du textile représente 8 % des émissions de gaz à effet de serre, et la fast-fashion aggrave fortement la situation.",
     },
     ski_indoor: {
-      name: 'Piste de ski indoor', type: 'attractivite', cost: 0, gain: 12, ges: +6,
+      name: 'Piste de ski indoor', type: 'attractivite', cost: 0, gain: 11, ges: +6,
       jobs: ['RED'], copies: 4, img: 'assets/cartes/projet-ski-interieur.webp',
       fact: "Aux Pays-Bas, une station de ski intérieure consomme environ 10 GWh par an, dont « seulement » 25 % sont couverts par des panneaux solaires. Ça refroidit !",
     },
