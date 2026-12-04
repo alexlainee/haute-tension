@@ -81,13 +81,15 @@
       }
 
       const byPlayers = this.cfg.STARTING_GES_BY_PLAYERS || {};
-      this.ges = byPlayers[this.players.length] != null ? byPlayers[this.players.length] : this.cfg.STARTING_GES;      this.year = 1;
+      this.ges = byPlayers[this.players.length] != null ? byPlayers[this.players.length] : this.cfg.STARTING_GES;
+      this.year = 1;
       this.gesHistory = [this.ges];          // GES au début, puis à la fin de chaque année
       this.jobUsage = {};                    // clé métier -> nb de fois utilisé dans un projet
       this.log = [];
       this.over = false;
       this.win = false;
       this.lastAlea = null;
+      this.productionSurcharge = 0;        // pièces en plus pour le prochain projet de production
       this._startTurn(this._firstAliveFrom(0));
     }
 
@@ -141,7 +143,7 @@
     projectStatus(player, projCard) {
       const d = this.def(projCard);
       const missing = this.missingColors(player, d);
-      const lackCoins = Math.max(0, d.cost - player.coins);
+      const lackCoins = Math.max(0, this.projectCost(player, projCard) - player.coins);
       return { ok: missing.length === 0 && lackCoins === 0, missing, lackCoins };
     }
 
@@ -176,6 +178,12 @@
           if (!arg) return p.projects.some(pc => this.projectStatus(p, pc).ok);
           const pc = p.projects.find(x => x.uid === arg.projectUid);
           return !!pc && this.projectStatus(p, pc).ok;
+        }
+        case 'request_swap': {
+          if (this.phase !== 'project') return false;
+          if (!arg) return p.projects.length > 0 && this.players.some(o => o.alive && o.id !== p.id && o.projects.length && !this.refusedBy.has(o.id));
+          const s = this.players[arg.targetId];
+          return !!s && s.alive && s.id !== p.id && !this.refusedBy.has(s.id) && s.projects.length > 0 && p.projects.some(x => x.uid === arg.projectUid);
         }
         case 'change_project':
           return this.phase === 'project' && p.projects.length > 0 && (this.projectDeck.length + this.projectDiscard.length) > 0;
@@ -229,6 +237,22 @@
           const t = this.pending;
           this.pending = null;
           const buyer = this.players[t.buyer], seller = this.players[t.seller];
+          if (t.type === 'swap') {
+            if (action.accept && seller.projects.length && t.give) {
+              const i = buyer.projects.findIndex(x => x.uid === t.give.uid);
+              const [mine] = buyer.projects.splice(i, 1);
+              const j = Math.floor(this.rng() * seller.projects.length);   // le projet reçu est caché : tiré au hasard
+              const [theirs] = seller.projects.splice(j, 1);
+              buyer.projects.push(theirs);
+              seller.projects.push(mine);
+              ev.push({ type: 'swap_accepted', player: buyer.id, seller: seller.id, give: mine });
+              this._endTurn(ev);      // l'échange remplace l'action projet
+            } else {
+              this.refusedBy.add(seller.id);
+              ev.push({ type: 'swap_refused', player: buyer.id, seller: seller.id });
+            }
+            break;
+          }
           if (action.accept) {
             const i = seller.jobs.findIndex(j => j.uid === t.card.uid);
             const [card] = seller.jobs.splice(i, 1);
@@ -263,18 +287,28 @@
             this.jobDiscard.push(jc);
             this.jobUsage[jc.key] = (this.jobUsage[jc.key] || 0) + 1;
           }
-          p.coins += d.gain - d.cost;
+          const cost = this.projectCost(p, proj);
+          p.coins += d.gain - cost;
+          p.projectDiscount = 0;               // réduction consommée
+          if (d.prod) this.productionSurcharge = 0;
           const before = this.ges;
           this.ges = Math.max(c.GES_MIN, this.ges + d.ges);
           p.realized.push({ card: proj, year: this.year, gesDelta: this.ges - before });
           p.stats.gesDelta += this.ges - before;
           p.stats.coinsEarned += d.gain;
-          ev.push({ type: 'realize', player: p.id, card: proj, used, cost: d.cost, gain: d.gain, gesBefore: before, gesAfter: this.ges });
+          ev.push({ type: 'realize', player: p.id, card: proj, used, cost, gain: d.gain, gesBefore: before, gesAfter: this.ges });
           if (c.REFILL_PROJECT_HAND) {
             const n = this._drawProject();
             if (n) { p.projects.push(n); ev.push({ type: 'draw_project', player: p.id, card: n }); }
           }
           this._endTurn(ev);
+          break;
+        }
+        case 'request_swap': {
+          const s = this.players[action.targetId];
+          const give = p.projects.find(x => x.uid === action.projectUid);
+          this.pending = { type: 'swap', buyer: p.id, seller: s.id, give };
+          ev.push({ type: 'swap_request', player: p.id, seller: s.id });
           break;
         }
         case 'change_project': {
@@ -308,6 +342,7 @@
     }
 
     _endTurn(ev) {
+      if (this._checkLoss(ev)) return;
       ev.push({ type: 'turn_end', player: this.turnPlayer });
       // joueur suivant dans l'année ?
       for (let j = this.turnPlayer + 1; j < this.players.length; j++) {
@@ -320,40 +355,35 @@
       const c = this.cfg;
       ev.push({ type: 'year_end', year: this.year });
 
-      // 1) carte aléa
+      // 1) carte aléa (effets dans _applyAlea)
+      let taxAmount = c.TAX_AMOUNT, skipTax = false;
       if (c.ALEAS_ENABLED) {
         const card = this._drawAlea();
         if (card) {
           this.aleaDiscard.push(card);
-          const d = this.def(card);
-          const fx = d.effect || {};
-          const changes = [];
-          if (fx.coinsAll) {
-            for (const p of this.alivePlayers()) {
-              const before = p.coins;
-              p.coins = Math.max(0, p.coins + fx.coinsAll);
-              changes.push({ player: p.id, delta: p.coins - before });
-            }
-          }
-          if (fx.ges) this.ges = Math.max(c.GES_MIN, this.ges + fx.ges);
+          const r = this._applyAlea(card, ev);
+          taxAmount = r.taxAmount; skipTax = r.skipTax;
           this.lastAlea = card;
-          ev.push({ type: 'alea', card, changes, ges: this.ges });
         }
       }
 
+      if (this._checkLoss(ev)) return;
+
       // 2) taxe de fin d'année
       const taxes = [];
-      for (const p of this.players) {
-        if (!p.alive) continue;
-        if (p.coins < c.TAX_AMOUNT) {
-          taxes.push({ player: p.id, paid: false });
-          this._eliminate(p, ev);
-        } else {
-          p.coins -= c.TAX_AMOUNT;
-          taxes.push({ player: p.id, paid: true, amount: c.TAX_AMOUNT });
+      if (!skipTax) {
+        for (const p of this.players) {
+          if (!p.alive) continue;
+          if (p.coins < taxAmount) {
+            taxes.push({ player: p.id, paid: false });
+            this._eliminate(p, ev);
+          } else {
+            p.coins -= taxAmount;
+            taxes.push({ player: p.id, paid: true, amount: taxAmount });
+          }
         }
       }
-      ev.push({ type: 'tax', taxes });
+      ev.push({ type: 'tax', taxes, skipped: skipTax, amount: taxAmount });
 
       this.gesHistory.push(this.ges);
 
@@ -366,6 +396,99 @@
       ev.push({ type: 'year_start', year: this.year });
       this._startTurn(this._firstAliveFrom(0));
       ev.push({ type: 'turn_start', player: this.turnPlayer });
+    }
+
+    /** Coût réel d'un projet pour un joueur (réductions et surcharge de production). */
+    projectCost(p, pc) {
+      const d = this.def(pc);
+      let cost = d.cost - (p.projectDiscount || 0);
+      if (d.prod) cost += this.productionSurcharge;
+      return Math.max(0, cost);
+    }
+
+    _aliveNeighbor(p, dir) {
+      const n = this.players.length;
+      for (let k = 1; k < n; k++) {
+        const j = ((p.id + dir * k) % n + n) % n;
+        if (this.players[j].alive) return this.players[j];
+      }
+      return null;
+    }
+
+    /** Applique l'effet d'une carte aléa. Renvoie la taxe et si elle est annulée. */
+    _applyAlea(card, ev) {
+      const fx = this.def(card).effect || {};
+      const c = this.cfg;
+      const alive = this.alivePlayers();
+      const changes = [];
+      const pay = (p, n) => {
+        const before = p.coins;
+        p.coins = Math.max(0, p.coins + n);
+        changes.push({ player: p.id, delta: p.coins - before });
+      };
+      // joueurs ayant la valeur extrême (ex æquo inclus)
+      const extreme = (list, val, best) => {
+        if (!list.length) return [];
+        const v = list.map(val);
+        const t = best === 'max' ? Math.max(...v) : Math.min(...v);
+        return list.filter((_, i) => v[i] === t);
+      };
+      const giveJobs = (p, n) => { for (let k = 0; k < n; k++) { const j = this._drawJob(); if (j) p.jobs.push(j); } };
+      const giveProjects = (p, n) => { for (let k = 0; k < n; k++) { const j = this._drawProject(); if (j) p.projects.push(j); } };
+
+      if (fx.coinsAll) alive.forEach(p => pay(p, fx.coinsAll));
+      if (fx.ges) this.ges = Math.max(c.GES_MIN, this.ges + fx.ges);
+      if (fx.payHighestCO2) {
+        // le ou les plus gros émetteurs (somme de leurs effets sur le CO₂) paient ; rien si personne n'a émis
+        const top = extreme(alive, p => p.stats.gesDelta, 'max');
+        if (top.length && top[0].stats.gesDelta > 0) top.forEach(p => pay(p, -fx.payHighestCO2));
+      }
+      if (fx.gainLowestCO2) {
+        // le plus sobre gagne 1 pièce à chaque autre joueur ; pas d'effet en cas d'égalité
+        const low = extreme(alive, p => p.stats.gesDelta, 'min');
+        if (low.length === 1) {
+          const w = low[0];
+          alive.filter(p => p !== w).forEach(p => {
+            const n = Math.min(fx.gainLowestCO2, p.coins);
+            if (n > 0) { pay(p, -n); pay(w, n); }
+          });
+        }
+      }
+      if (fx.gainPerTransition) alive.forEach(p => {
+        const n = p.realized.filter(r => r.year === this.year && this.def(r.card).type === 'transition').length;
+        if (n) pay(p, n * fx.gainPerTransition);
+      });
+      if (fx.gainFewestJobs) extreme(alive, p => p.jobs.length, 'min').forEach(p => pay(p, fx.gainFewestJobs));
+      if (fx.gainRichest) extreme(alive, p => p.coins, 'max').forEach(p => pay(p, fx.gainRichest));
+      if (fx.drawPoorest) extreme(alive, p => p.coins, 'min').forEach(p => giveJobs(p, fx.drawPoorest));
+      if (fx.drawJobsAll) alive.forEach(p => giveJobs(p, fx.drawJobsAll));
+      if (fx.swapJobsAll) alive.forEach(p => {
+        if (!p.jobs.length) return;
+        const i = Math.floor(this.rng() * p.jobs.length);
+        const [old] = p.jobs.splice(i, 1);
+        this.jobDiscard.push(old);
+        giveJobs(p, 1);
+      });
+      if (fx.drawProjectsAll) alive.forEach(p => giveProjects(p, fx.drawProjectsAll));
+      if (fx.passProjectLeft) {
+        // chacun donne une carte projet (au hasard) à son voisin de gauche, en même temps
+        const moves = [];
+        alive.forEach(p => {
+          if (!p.projects.length) return;
+          const i = Math.floor(this.rng() * p.projects.length);
+          const [pc] = p.projects.splice(i, 1);
+          moves.push({ from: p, to: this._aliveNeighbor(p, -1), pc });
+        });
+        moves.forEach(m => (m.to || m.from).projects.push(m.pc));
+      }
+      if (fx.discountNextProject) alive.forEach(p => { p.projectDiscount = (p.projectDiscount || 0) + fx.discountNextProject; });
+      if (fx.surchargeNextProduction) this.productionSurcharge += fx.surchargeNextProduction;
+
+      ev.push({ type: 'alea', card, changes, ges: this.ges });
+      return {
+        taxAmount: fx.tax != null ? fx.tax : c.TAX_AMOUNT,
+        skipTax: !!fx.skipTax,
+      };
     }
 
     _eliminate(p, ev) {
@@ -394,6 +517,18 @@
       p.projects = [];
       p.coins = 0;
       ev.push({ type: 'eliminated', player: p.id, heirs: heirs.map(h => h.id), given });
+    }
+
+    /** Perte collective si le CO₂-mètre atteint la limite. */
+    _checkLoss(ev) {
+      if (this.ges >= this.cfg.GES_LOSS) {
+        this.over = true;
+        this.win = false;
+        this.phase = 'over';
+        ev.push({ type: 'game_over', win: false, ges: this.ges, loss: true });
+        return true;
+      }
+      return false;
     }
 
     _finish(ev) {

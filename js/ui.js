@@ -401,6 +401,7 @@
       dock.innerHTML = `
         <div class="dock-step">Action projet</div>
         <p class="dock-help">${ready ? 'Clique un projet <strong>réalisable</strong> pour le lancer, ou un autre projet pour le changer.' : 'Aucun projet réalisable : clique un projet pour le changer contre une nouvelle carte.'}${c.PROJECT_CHANGE_GAIN ? ` Changer rapporte ${c.PROJECT_CHANGE_GAIN} pièce.` : ''}</p>
+        <button class="btn small" data-do="swap" ${g.can('request_swap') ? '' : 'disabled'}>Échanger un projet</button>
         <button class="btn small ghost" data-do="skip_project">Ne rien faire ce tour</button>`;
     }
   }
@@ -445,6 +446,7 @@
       else if (k === 'sell') { S.sellMode = !S.sellMode; render(); }
       else if (k === 'end_jobs') doAction({ type: 'end_jobs' });
       else if (k === 'skip_project') doAction({ type: 'skip_project' });
+      else if (k === 'swap') openSwap();
       return;
     }
     if (e.target.closest('#pile-jobs')) { if (isHumanTurn() && g.can('draw_job')) doAction({ type: 'draw_job' }); return; }
@@ -549,7 +551,7 @@
           <h2>${esc(pd.name)}</h2>
           <span class="family">${isT ? 'Projet de transition : fait baisser le CO₂' : 'Projet d’attractivité : rapporte des pièces mais pollue'}</span>
           <dl class="stats">
-            <dt>Coût</dt><dd>${coins(pd.cost)}</dd>
+            <dt>Coût</dt><dd>${coins(g.projectCost(p, card))}</dd>
             <dt>Gain</dt><dd>${pd.gain ? '+' + coins(pd.gain) : '–'}</dd>
             <dt>CO₂</dt><dd class="delta ${pd.ges < 0 ? 'down' : 'up'}">${pd.ges > 0 ? '+' : ''}${pd.ges}</dd>
           </dl>
@@ -575,14 +577,15 @@
     return table[n] != null ? table[n] : D.CONFIG.STARTING_GES;
   }
 
-    function rulesHtml(c, nPlayers) {
+  function rulesHtml(c, nPlayers) {
     c = c || D.CONFIG;
     const startGes = startGesFor(nPlayers);
     return `<div class="rules">
       <h2>Règles du jeu</h2>
       <p>Chaque joueur dirige un département de la Bourgogne-Franche-Comté. Le but est de réaliser des projets de transition énergétique pour atteindre un objectif régional commun, tout en subvenant aux besoins de son département.</p>
       <h3>Mise en place</h3>
-      <p>Chaque département reçoit ${c.STARTING_JOBS} cartes métier, ${c.STARTING_COINS} pièces et ${c.STARTING_PROJECTS} cartes projet. Le jeton du CO₂-mètre part de ${startGes}.</p>      <h3>Un tour de jeu</h3>
+      <p>Chaque département reçoit ${c.STARTING_JOBS} cartes métier, ${c.STARTING_COINS} pièces et ${c.STARTING_PROJECTS} cartes projet. Le jeton du CO₂-mètre part de ${startGes}.</p>
+      <h3>Un tour de jeu</h3>
       <p>Chaque joueur fait d'abord ${c.JOB_ACTIONS} actions métier, puis une action projet.</p>
       <ul>
         <li><strong>Recruter</strong> : payer ${plural(c.JOB_DRAW_COST, 'pièce')} et piocher la carte du dessus de la pioche métiers.</li>
@@ -606,6 +609,7 @@
     const n = inGame ? S.game.players.length : readSeats().length;
     return openModal(rulesHtml(inGame ? S.game.cfg : null, n), { wide: true });
   }
+
   function openHowto() {
     const c = S.game ? S.game.cfg : D.CONFIG;
     return openModal(`<div class="howto">
@@ -620,6 +624,35 @@
       </ol>
       <p class="muted">Astuce : clique sur n'importe quelle carte métier pour découvrir le métier.</p>
       <div class="modal-actions"><button class="btn primary" data-value="close" data-autofocus>C'est parti</button></div></div>`);
+  }
+
+  /* ---------- échange de projet : choisir son projet puis son partenaire ---------- */
+  function openSwap() {
+    const g = S.game, p = g.current();
+    let pick = null;
+    const mine = p.projects.map(pc => {
+      const d = projDef(pc);
+      return `<button class="card swap-pick" data-pick="${pc.uid}" aria-pressed="false" title="${esc(d.name)}"><img src="${d.img}" alt="${esc(d.name)}"></button>`;
+    }).join('');
+    const targets = g.players.filter(o => o.alive && o.id !== p.id && o.projects.length && !g.refusedBy.has(o.id));
+    const pr = openModal(`<h2>Échanger un projet</h2>
+      <p>1. Choisis le projet que tu donnes.</p>
+      <div class="cards projects swap-cards">${mine}</div>
+      <p>2. Choisis avec qui échanger. Tu reçois un de ses projets, pris au hasard.</p>
+      <div class="modal-actions">${targets.map(o => `<button class="btn ghost" data-value="t:${o.id}" disabled>${esc(o.name)}</button>`).join('') || '<span class="muted">Personne ne peut échanger ce tour-ci.</span>'}
+        <button class="btn ghost" data-value="close">Annuler</button></div>`, { wide: true });
+    const box = $('#modal-box');
+    box.onclick = e => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
+      pick = +b.dataset.pick;
+      box.querySelectorAll('[data-pick]').forEach(x => { const on = x === b; x.classList.toggle('picked', on); x.setAttribute('aria-pressed', on); });
+      box.querySelectorAll('[data-value^="t:"]').forEach(x => { x.disabled = false; });
+    };
+    pr.then(v => {
+      box.onclick = null;
+      if (v && v.startsWith('t:') && pick != null) doAction({ type: 'request_swap', targetId: +v.slice(2), projectUid: pick });
+    });
   }
 
   async function openMenu() {
@@ -653,7 +686,22 @@
   }
 
   /* ---------- demande d'achat adressée à un humain ---------- */
+  async function askSwap(t) {
+    const g = S.game, pd = projDef(t.give), buyer = g.players[t.buyer], seller = g.players[t.seller];
+    const v = await openModal(`<div class="detail">
+      <img src="${pd.img}" alt="Carte ${esc(pd.name)}">
+      <div><h2>${esc(seller.name)}, un échange de projets</h2>
+        <p>${B(buyer.name)} te propose d'échanger son projet ${B(pd.name)} contre un de tes projets.</p>
+        <p class="muted">Tu ne vois pas lequel : un projet pris au hasard dans ta main partira chez ${esc(buyer.name)}.</p>
+        <div class="modal-actions">
+          <button class="btn tension" data-value="yes" data-autofocus>Accepter l'échange</button>
+          <button class="btn" data-value="no">Refuser</button>
+        </div></div></div>`, { dismissable: false });
+    return v === 'yes';
+  }
+
   async function askTrade(t) {
+    if (t.type === 'swap') return askSwap(t);
     const g = S.game, jd = jobDef(t.card), buyer = g.players[t.buyer], seller = g.players[t.seller];
     const v = await openModal(`<div class="detail">
       <img src="${jd.img}" alt="Carte ${esc(jd.name)}">
@@ -702,7 +750,7 @@
     let aleaHtml = '';
     if (alea) {
       const ad = D.ALEAS[alea.card.key];
-      aleaHtml = (ad.img ? `<img src="${ad.img}" alt="Carte aléa ${esc(ad.name)}">` : `<div class="alea-card">${esc(ad.name)}</div>`);
+      aleaHtml = (ad.img ? `<img src="${ad.img}" alt="Carte aléa ${esc(ad.name)}">` : `<div class="alea-card"><span>${esc(ad.name)}</span><small>${esc(ad.effectText)}</small></div>`);
     }
     const taxLines = tax ? tax.taxes.map(t => {
       const p = g.players[t.player];
@@ -717,8 +765,8 @@
       <div class="${alea ? 'year-end' : ''}">
         ${aleaHtml ? `<div>${aleaHtml}</div>` : ''}
         <div>
-          ${ad ? `<h3>Aléa : ${esc(ad.name)}</h3><p>${esc(ad.text)}</p><p class="muted">${esc(ad.fact)}</p>` : ''}
-          <h3>Taxe du département (${g.cfg.TAX_AMOUNT} pièces)</h3>
+          ${ad ? `<h3>Aléa : ${esc(ad.name)}</h3><p><strong>${esc(ad.effectText)}</strong></p>${ad.text ? `<p>${esc(ad.text)}</p>` : ''}${ad.fact ? `<p class="muted">${esc(ad.fact)}</p>` : ''}` : ''}
+          ${tax && tax.skipped ? '<h3>Pas de taxe cette année</h3>' : `<h3>Taxe du département (${tax ? tax.amount : g.cfg.TAX_AMOUNT} pièces)</h3>`}
           <ul class="tax-list">${taxLines}</ul>
           <p>CO₂-mètre : <strong>${g.ges}</strong> (objectif ${g.cfg.TARGET_GES} ou moins)${over ? '' : `, il reste ${plural(g.cfg.YEARS - endYear, 'année')}.`}</p>
           <div class="modal-actions"><button class="btn primary" data-value="next" data-autofocus>${over ? 'Voir le bilan' : `Commencer l'année ${endYear + 1}`}</button></div>
@@ -771,6 +819,19 @@
           if (!g.players[e.player].isBot || !g.players[e.seller].isBot) toast(`${pname(e.seller)} accepte de vendre ${jd.name}.`);
           break;
         }
+        case 'swap_request':
+          log(`${B(pname(e.player))} propose un échange de projet à ${B(pname(e.seller))}`);
+          break;
+        case 'swap_accepted':
+          log(`${B(pname(e.seller))} accepte un échange de projet avec ${B(pname(e.player))}`);
+          toast(`${pname(e.seller)} accepte l'échange.`);
+          render();
+          break;
+        case 'swap_refused':
+          log(`${B(pname(e.seller))} refuse l'échange`);
+          if (!g.players[e.player].isBot) toast(`${pname(e.seller)} refuse l'échange.`, true);
+          render();
+          break;
         case 'trade_refused':
           log(`${B(pname(e.seller))} refuse de vendre ${esc(jobDef(e.card).name)}`);
           if (!g.players[e.player].isBot) toast(`${pname(e.seller)} refuse de vendre.`, true);
@@ -798,7 +859,7 @@
     render();
     if (yearEvents) {
       for (const e of yearEvents) {
-        if (e.type === 'alea') log(`Aléa : ${esc(D.ALEAS[e.card.key].name)}. ${esc(D.ALEAS[e.card.key].text)}`, e.changes.some(c => c.delta) ? 'bad' : '');
+        if (e.type === 'alea') log(`Aléa : ${esc(D.ALEAS[e.card.key].name)}. ${esc(D.ALEAS[e.card.key].effectText)}`, e.changes.some(c => c.delta) ? 'bad' : '');
         if (e.type === 'eliminated') log(`${B(pname(e.player))} ne peut pas payer et est éliminé`, 'bad');
       }
       await yearEnd(yearEvents);
@@ -888,7 +949,10 @@
     const g = S.game;
     const alive = g.alivePlayers();
     let verdict, sub;
-    if (g.win) {
+    if (g.ges >= g.cfg.GES_LOSS) {
+      verdict = 'Région perdue';
+      sub = `Le CO₂-mètre a atteint ${g.ges}. Tous les départements perdent la partie.`;
+    } else if (g.win) {
       verdict = 'Objectif atteint';
       sub = `Le CO₂-mètre termine à ${g.ges}, sous l'objectif de ${g.cfg.TARGET_GES}. ${alive.length === g.players.length ? 'Tous les départements' : alive.map(p => p.name).join(', ')} ${alive.length > 1 ? 'gagnent' : 'gagne'} la partie.`;
     } else if (!alive.length) {

@@ -137,6 +137,13 @@
           const pick = softmaxChoice(items, scores, this.L.TEMPERATURE, rng);
           if (pick) return { type: 'realize', projectUid: pick.uid };
         }
+        if (g.can('request_swap') && rng() < 0.3) {
+          const targets = g.players.filter(o => o.alive && o.id !== p.id && o.projects.length && !g.refusedBy.has(o.id));
+          const t = targets[Math.floor(rng() * targets.length)];
+          let worst = p.projects[0], ws = Infinity;
+          for (const pc of p.projects) { const s = this.utility(g.def(pc)); if (s < ws) { ws = s; worst = pc; } }
+          return { type: 'request_swap', targetId: t.id, projectUid: worst.uid };
+        }
         if (g.can('change_project')) {
           // on change le projet le moins prometteur
           let worst = null, ws = Infinity;
@@ -156,6 +163,12 @@
     /** Réponse à une demande d'achat d'une de ses cartes. */
     respondTrade(pending) {
       const g = this.g;
+      if (pending.type === 'swap') {
+        // accepte si le projet proposé vaut au moins la moyenne de ses propres projets
+        const mine = this.p.projects;
+        const avg = mine.reduce((a, pc) => a + this.utility(g.def(pc)), 0) / Math.max(mine.length, 1);
+        return this.utility(g.def(pending.give)) >= avg;
+      }
       const col = g.jobColor(pending.card);
       const need = this.neededColors();
       const have = this.p.jobs.filter(j => g.jobColor(j) === col).length;
